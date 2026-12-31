@@ -202,6 +202,9 @@ export function buildEuropeanYear(year: number, includeDec31Holiday: boolean): Y
   if (dayOfWeek(year, 5, 1) >= 1 && dayOfWeek(year, 5, 1) <= 5) {
     holidays.set(formatIsoDate(year, 5, 1), 'Labour Day');
   }
+  if (includeDec31Holiday && dayOfWeek(year, 10, 3) >= 1 && dayOfWeek(year, 10, 3) <= 5) {
+    holidays.set(formatIsoDate(year, 10, 3), 'German Unity Day');
+  }
 
   for (const [d, label] of [
     [24, 'Christmas Eve'],
@@ -288,6 +291,79 @@ export function buildTokyoTseYear(year: number): YearSchedule {
   return { holidays, earlyCloses: new Map() };
 }
 
+
+const HKEX_LUNAR_HOLIDAYS: Record<number, readonly [string, string][]> = {
+  2024: [
+    ['2024-02-12', 'Lunar New Year Holiday'],
+    ['2024-02-13', 'Lunar New Year Holiday'],
+    ['2024-04-04', 'Ching Ming Festival'],
+    ['2024-05-15', "Buddha's Birthday"],
+    ['2024-06-10', 'Tuen Ng Festival'],
+    ['2024-09-18', 'Day Following Mid-Autumn Festival'],
+    ['2024-10-11', 'Chung Yeung Festival'],
+  ],
+  2025: [
+    ['2025-01-29', 'Lunar New Year Day'],
+    ['2025-01-30', 'Second Day of Lunar New Year'],
+    ['2025-01-31', 'Third Day of Lunar New Year'],
+    ['2025-04-04', 'Ching Ming Festival'],
+    ['2025-05-05', "Buddha's Birthday"],
+    ['2025-05-31', 'Tuen Ng Festival'],
+    ['2025-10-07', 'Day Following Mid-Autumn Festival'],
+    ['2025-10-29', 'Chung Yeung Festival'],
+  ],
+  2026: [
+    ['2026-02-17', 'Lunar New Year Day'],
+    ['2026-02-18', 'Second Day of Lunar New Year'],
+    ['2026-02-19', 'Third Day of Lunar New Year'],
+    ['2026-04-06', 'Day Following Ching Ming Festival'],
+    ['2026-05-25', "Day Following Buddha's Birthday"],
+    ['2026-06-19', 'Tuen Ng Festival'],
+    ['2026-09-26', 'Day Following Mid-Autumn Festival'],
+    ['2026-10-19', 'Day Following Chung Yeung Festival'],
+  ],
+  2027: [
+    ['2027-02-06', 'Lunar New Year Day'],
+    ['2027-02-08', 'Third Day of Lunar New Year'],
+    ['2027-02-09', 'Fourth Day of Lunar New Year'],
+    ['2027-04-05', 'Ching Ming Festival'],
+    ['2027-05-13', "Buddha's Birthday"],
+    ['2027-06-09', 'Tuen Ng Festival'],
+    ['2027-09-16', 'Day Following Mid-Autumn Festival'],
+    ['2027-10-08', 'Chung Yeung Festival'],
+  ],
+  2028: [
+    ['2028-01-26', 'Lunar New Year Day'],
+    ['2028-01-27', 'Second Day of Lunar New Year'],
+    ['2028-01-28', 'Third Day of Lunar New Year'],
+    ['2028-04-04', 'Ching Ming Festival'],
+    ['2028-05-02', "Buddha's Birthday"],
+    ['2028-05-29', 'Day Following Tuen Ng Festival'],
+    ['2028-10-04', 'Day Following Mid-Autumn Festival'],
+    ['2028-10-26', 'Chung Yeung Festival'],
+  ],
+  2029: [
+    ['2029-02-13', 'Lunar New Year Day'],
+    ['2029-02-14', 'Second Day of Lunar New Year'],
+    ['2029-02-15', 'Third Day of Lunar New Year'],
+    ['2029-04-04', 'Ching Ming Festival'],
+    ['2029-05-21', "Day Following Buddha's Birthday"],
+    ['2029-06-16', 'Tuen Ng Festival'],
+    ['2029-09-24', 'Day Following Mid-Autumn Festival'],
+    ['2029-10-16', 'Chung Yeung Festival'],
+  ],
+  2030: [
+    ['2030-02-04', 'Second Day of Lunar New Year'],
+    ['2030-02-05', 'Third Day of Lunar New Year'],
+    ['2030-02-06', 'Fourth Day of Lunar New Year'],
+    ['2030-04-05', 'Ching Ming Festival'],
+    ['2030-05-09', "Buddha's Birthday"],
+    ['2030-06-05', 'Tuen Ng Festival'],
+    ['2030-09-13', 'Day Following Mid-Autumn Festival'],
+    ['2030-10-05', 'Chung Yeung Festival'],
+  ],
+};
+
 export function buildHkexYear(year: number): YearSchedule {
   const holidays = new Map<string, string>();
   const earlyCloses = new Map<string, { closeLocal: string; reason: string }>();
@@ -301,6 +377,22 @@ export function buildHkexYear(year: number): YearSchedule {
   holidays.set(observeNextMonday(year, 7, 1), 'HKSAR Establishment Day');
   holidays.set(observeNextMonday(year, 10, 1), 'National Day');
   addWeekendSubstitutePair(holidays, year, 12, 25, 'Christmas Day', 'First Weekday after Christmas');
+  for (const [iso, label] of HKEX_LUNAR_HOLIDAYS[year] ?? []) {
+    const [yS, mS, dS] = iso.split('-');
+    const dow = dayOfWeek(Number(yS), Number(mS), Number(dS));
+    if (dow >= 1 && dow <= 5) {
+      holidays.set(iso, label);
+    }
+  }
+  const lnyFirst = (HKEX_LUNAR_HOLIDAYS[year] ?? [])[0]?.[0];
+  if (lnyFirst) {
+    const lnyEve = addCalendarDays(lnyFirst, -1);
+    const [yS, mS, dS] = lnyEve.split('-');
+    const dow = dayOfWeek(Number(yS), Number(mS), Number(dS));
+    if (dow >= 1 && dow <= 5 && !holidays.has(lnyEve)) {
+      earlyCloses.set(lnyEve, { closeLocal: '12:00', reason: "Lunar New Year's Eve" });
+    }
+  }
 
   for (const [m, d, label] of [
     [12, 24, 'Christmas Eve'],
