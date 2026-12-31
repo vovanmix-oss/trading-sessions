@@ -1,0 +1,368 @@
+import {
+  addCalendarDays,
+  dayOfWeek,
+  parseIsoDate,
+  utcMsToLocalDateAndTime,
+  zonedWallTimeToUtcMs,
+} from './date-utils.js';
+import {
+  buildCanadaTsxYear,
+  buildEuropeanYear,
+  buildHkexYear,
+  buildTokyoTseYear,
+  buildUkLseYear,
+  buildUsEquityYear,
+  type YearSchedule,
+} from './holidays.js';
+
+export type ExchangeMic =
+  | 'XNYS'
+  | 'XNAS'
+  | 'XCBO'
+  | 'XCME'
+  | 'XTSE'
+  | 'XLON'
+  | 'XETR'
+  | 'XPAR'
+  | 'XTKS'
+  | 'XHKG';
+
+export interface TradingSession {
+  mic: ExchangeMic;
+  date: string;
+  timeZone: string;
+  openLocal: string;
+  closeLocal: string;
+  breakStartLocal: string | null;
+  breakEndLocal: string | null;
+  isEarlyClose: boolean;
+  earlyCloseReason: string | null;
+  openUtcMs: number;
+  closeUtcMs: number;
+  breakStartUtcMs: number | null;
+  breakEndUtcMs: number | null;
+  tradingMinutes: number;
+}
+
+export interface ExchangeConfig {
+  mic: ExchangeMic;
+  name: string;
+  timeZone: string;
+  openLocal: string;
+  closeLocal: (date: string) => string;
+  breakLocal?: readonly [string, string];
+  settlementCycle: (tradeDate: string) => number;
+  buildYear: (year: number) => YearSchedule;
+}
+
+function hhmmToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':');
+  return Number(h) * 60 + Number(m);
+}
+
+export class ExchangeCalendar {
+  readonly mic: ExchangeMic;
+  readonly name: string;
+  readonly timeZone: string;
+  private readonly cfg: ExchangeConfig;
+  private readonly yearCache = new Map<number, YearSchedule>();
+
+  constructor(cfg: ExchangeConfig) {
+    this.cfg = cfg;
+    this.mic = cfg.mic;
+    this.name = cfg.name;
+    this.timeZone = cfg.timeZone;
+  }
+
+  private getYear(year: number): YearSchedule {
+    let sched = this.yearCache.get(year);
+    if (!sched) {
+      sched = this.cfg.buildYear(year);
+      this.yearCache.set(year, sched);
+    }
+    return sched;
+  }
+
+  holidayReason(dateStr: string): string | null {
+    const { year, month, day } = parseIsoDate(dateStr);
+    const dow = dayOfWeek(year, month, day);
+    if (dow === 0 || dow === 6) return 'Weekend';
+    return this.getYear(year).holidays.get(dateStr) ?? null;
+  }
+
+  isSession(dateStr: string): boolean {
+    return this.holidayReason(dateStr) === null;
+  }
+
+  getSession(dateStr: string): TradingSession | null {
+    const { year } = parseIsoDate(dateStr);
+    if (!this.isSession(dateStr)) return null;
+
+    const sched = this.getYear(year);
+    const early = sched.earlyCloses.get(dateStr);
+    const openLocal = this.cfg.openLocal;
+    const closeLocal = early ? early.closeLocal : this.cfg.closeLocal(dateStr);
+
+    let breakStartLocal: string | null = null;
+    let breakEndLocal: string | null = null;
+    if (this.cfg.breakLocal) {
+      const [bs, be] = this.cfg.breakLocal;
+      // If early close occurs at or before break end (e.g. HKEX Dec 24 closes at 12:00), omit afternoon break
+      if (hhmmToMinutes(closeLocal) > hhmmToMinutes(be)) {
+        breakStartLocal = bs;
+        breakEndLocal = be;
+      }
+    }
+
+    const openUtcMs = zonedWallTimeToUtcMs(dateStr, openLocal, this.timeZone);
+    const closeUtcMs = zonedWallTimeToUtcMs(dateStr, closeLocal, this.timeZone);
+    const breakStartUtcMs = breakStartLocal ? zonedWallTimeToUtcMs(dateStr, breakStartLocal, this.timeZone) : null;
+    const breakEndUtcMs = breakEndLocal ? zonedWallTimeToUtcMs(dateStr, breakEndLocal, this.timeZone) : null;
+
+    const grossMin = hhmmToMinutes(closeLocal) - hhmmToMinutes(openLocal);
+    const breakMin =
+      breakStartLocal && breakEndLocal ? hhmmToMinutes(breakEndLocal) - hhmmToMinutes(breakStartLocal) : 0;
+
+    return {
+      mic: this.mic,
+      date: dateStr,
+      timeZone: this.timeZone,
+      openLocal,
+      closeLocal,
+      breakStartLocal,
+      breakEndLocal,
+      isEarlyClose: Boolean(early),
+      earlyCloseReason: early?.reason ?? null,
+      openUtcMs,
+      closeUtcMs,
+      breakStartUtcMs,
+      breakEndUtcMs,
+      tradingMinutes: grossMin - breakMin,
+    };
+  }
+
+  sessionsInRange(startDate: string, endDate: string): TradingSession[] {
+    parseIsoDate(startDate);
+    parseIsoDate(endDate);
+    if (endDate < startDate) return [];
+    const out: TradingSession[] = [];
+    let cur = startDate;
+    while (cur <= endDate) {
+      const s = this.getSession(cur);
+      if (s) out.push(s);
+      cur = addCalendarDays(cur, 1);
+    }
+    return out;
+  }
+
+  nextSession(dateStr: string, inclusive = false): TradingSession {
+    let cur = inclusive ? dateStr : addCalendarDays(dateStr, 1);
+    for (let i = 0; i < 30; i++) {
+      const s = this.getSession(cur);
+      if (s) return s;
+      cur = addCalendarDays(cur, 1);
+    }
+    throw new Error(`No open trading session found within 30 days of ${dateStr}`);
+  }
+
+  previousSession(dateStr: string, inclusive = false): TradingSession {
+    let cur = inclusive ? dateStr : addCalendarDays(dateStr, -1);
+    for (let i = 0; i < 30; i++) {
+      const s = this.getSession(cur);
+      if (s) return s;
+      cur = addCalendarDays(cur, -1);
+    }
+    throw new Error(`No previous trading session found within 30 days of ${dateStr}`);
+  }
+
+  addTradingDays(dateStr: string, offset: number): string {
+    if (offset === 0) {
+      return this.isSession(dateStr) ? dateStr : this.nextSession(dateStr, false).date;
+    }
+    const step = offset > 0 ? 1 : -1;
+    let remaining = Math.abs(offset);
+    let cur = dateStr;
+    while (remaining > 0) {
+      cur = addCalendarDays(cur, step);
+      if (this.isSession(cur)) remaining--;
+    }
+    return cur;
+  }
+
+  /**
+   * Computes exact regular-way settlement date (T+1 / T+2), honoring the May 2024
+   * North American T+2 -> T+1 regime change and non-trading bank/market holidays.
+   */
+  settlementDate(tradeDate: string): string {
+    if (!this.isSession(tradeDate)) {
+      throw new Error(`Trade date ${tradeDate} is not an active session on ${this.mic}`);
+    }
+    const cycle = this.cfg.settlementCycle(tradeDate);
+    return this.addTradingDays(tradeDate, cycle);
+  }
+
+  /**
+   * Checks whether the regular trading session is actively open at a given UTC epoch timestamp
+   * (returns false during weekends, holidays, pre/post-market, and Asian lunch breaks).
+   */
+  isOpenAt(utcMs: number): boolean {
+    const local = utcMsToLocalDateAndTime(utcMs, this.timeZone);
+    const session = this.getSession(local.date);
+    if (!session) return false;
+    if (utcMs < session.openUtcMs || utcMs >= session.closeUtcMs) return false;
+    if (
+      session.breakStartUtcMs !== null &&
+      session.breakEndUtcMs !== null &&
+      utcMs >= session.breakStartUtcMs &&
+      utcMs < session.breakEndUtcMs
+    ) {
+      return false;
+    }
+    return true;
+  }
+}
+
+const US_SETTLEMENT = (dt: string): number => (dt >= '2024-05-28' ? 1 : 2);
+const CA_SETTLEMENT = (dt: string): number => (dt >= '2024-05-27' ? 1 : 2);
+const T2_SETTLEMENT = (): number => 2;
+
+const EXCHANGE_CONFIGS: Record<ExchangeMic, ExchangeConfig> = {
+  XNYS: {
+    mic: 'XNYS',
+    name: 'New York Stock Exchange',
+    timeZone: 'America/New_York',
+    openLocal: '09:30',
+    closeLocal: () => '16:00',
+    settlementCycle: US_SETTLEMENT,
+    buildYear: buildUsEquityYear,
+  },
+  XNAS: {
+    mic: 'XNAS',
+    name: 'NASDAQ Stock Market',
+    timeZone: 'America/New_York',
+    openLocal: '09:30',
+    closeLocal: () => '16:00',
+    settlementCycle: US_SETTLEMENT,
+    buildYear: buildUsEquityYear,
+  },
+  XCBO: {
+    mic: 'XCBO',
+    name: 'Cboe Options Exchange',
+    timeZone: 'America/New_York',
+    openLocal: '09:30',
+    closeLocal: () => '16:00',
+    settlementCycle: () => 1, // US listed options settle T+1
+    buildYear: buildUsEquityYear,
+  },
+  XCME: {
+    mic: 'XCME',
+    name: 'Chicago Mercantile Exchange (RTH Equity)',
+    timeZone: 'America/Chicago',
+    openLocal: '08:30',
+    closeLocal: () => '15:00',
+    settlementCycle: () => 1,
+    buildYear: buildUsEquityYear,
+  },
+  XTSE: {
+    mic: 'XTSE',
+    name: 'Toronto Stock Exchange',
+    timeZone: 'America/Toronto',
+    openLocal: '09:30',
+    closeLocal: () => '16:00',
+    settlementCycle: CA_SETTLEMENT,
+    buildYear: buildCanadaTsxYear,
+  },
+  XLON: {
+    mic: 'XLON',
+    name: 'London Stock Exchange',
+    timeZone: 'Europe/London',
+    openLocal: '08:00',
+    closeLocal: () => '16:30',
+    settlementCycle: T2_SETTLEMENT,
+    buildYear: buildUkLseYear,
+  },
+  XETR: {
+    mic: 'XETR',
+    name: 'XETRA Frankfurt',
+    timeZone: 'Europe/Berlin',
+    openLocal: '09:00',
+    closeLocal: () => '17:30',
+    settlementCycle: T2_SETTLEMENT,
+    buildYear: (y) => buildEuropeanYear(y, true),
+  },
+  XPAR: {
+    mic: 'XPAR',
+    name: 'Euronext Paris',
+    timeZone: 'Europe/Paris',
+    openLocal: '09:00',
+    closeLocal: () => '17:30',
+    settlementCycle: T2_SETTLEMENT,
+    buildYear: (y) => buildEuropeanYear(y, false),
+  },
+  XTKS: {
+    mic: 'XTKS',
+    name: 'Tokyo Stock Exchange',
+    timeZone: 'Asia/Tokyo',
+    openLocal: '09:00',
+    // TSE extended regular closing time by 30 minutes from 15:00 -> 15:30 on Nov 5, 2024!
+    closeLocal: (dt) => (dt >= '2024-11-05' ? '15:30' : '15:00'),
+    breakLocal: ['11:30', '12:30'],
+    settlementCycle: T2_SETTLEMENT,
+    buildYear: buildTokyoTseYear,
+  },
+  XHKG: {
+    mic: 'XHKG',
+    name: 'Hong Kong Stock Exchange',
+    timeZone: 'Asia/Hong_Kong',
+    openLocal: '09:30',
+    closeLocal: () => '16:00',
+    breakLocal: ['12:00', '13:00'],
+    settlementCycle: T2_SETTLEMENT,
+    buildYear: buildHkexYear,
+  },
+};
+
+const ALIAS_TO_MIC: Record<string, ExchangeMic> = {
+  XNYS: 'XNYS',
+  NYSE: 'XNYS',
+  XNAS: 'XNAS',
+  NASDAQ: 'XNAS',
+  XCBO: 'XCBO',
+  CBOE: 'XCBO',
+  XCME: 'XCME',
+  CME: 'XCME',
+  XTSE: 'XTSE',
+  TSX: 'XTSE',
+  XLON: 'XLON',
+  LSE: 'XLON',
+  XETR: 'XETR',
+  XETRA: 'XETR',
+  XPAR: 'XPAR',
+  EURONEXT: 'XPAR',
+  XTKS: 'XTKS',
+  TSE: 'XTKS',
+  JPX: 'XTKS',
+  XHKG: 'XHKG',
+  HKEX: 'XHKG',
+};
+
+const calendarInstances = new Map<ExchangeMic, ExchangeCalendar>();
+
+export function listSupportedExchanges(): ExchangeMic[] {
+  return Object.keys(EXCHANGE_CONFIGS) as ExchangeMic[];
+}
+
+export function getCalendar(codeOrAlias: string): ExchangeCalendar {
+  const mic = ALIAS_TO_MIC[codeOrAlias.trim().toUpperCase()];
+  if (!mic) {
+    throw new Error(
+      `Unsupported exchange '${codeOrAlias}'. Supported: ${Object.keys(ALIAS_TO_MIC).join(', ')}`,
+    );
+  }
+  let inst = calendarInstances.get(mic);
+  if (!inst) {
+    inst = new ExchangeCalendar(EXCHANGE_CONFIGS[mic]);
+    calendarInstances.set(mic, inst);
+  }
+  return inst;
+}

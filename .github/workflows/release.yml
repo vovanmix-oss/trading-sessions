@@ -1,0 +1,36 @@
+name: Publish to npm
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install -g npm@11
+      - run: npm install --no-save
+      - run: npm run typecheck
+      - run: npm test
+      - name: Publish or stage to npm with SLSA provenance
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -e
+          trap 'rm -f "$HOME/.npmrc"' EXIT
+          if [ -n "$NPM_TOKEN" ]; then
+            umask 077
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$HOME/.npmrc"
+            npm stage publish --provenance --access public --ignore-scripts
+          else
+            npm publish --provenance --access public --ignore-scripts
+          fi
