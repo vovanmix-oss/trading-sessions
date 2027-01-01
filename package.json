@@ -1,6 +1,6 @@
 {
   "name": "trading-sessions",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-dependency TypeScript global stock & futures exchange trading sessions, holidays, early closes, lunch breaks, and T+1/T+2 settlement-day engine (NYSE, NASDAQ, CME, CBOE, LSE, TSX, XETRA, Euronext, TSE, HKEX).",
   "license": "MIT",
   "author": "vovanmix",
@@ -21,7 +21,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "llms.txt"
   ],
   "engines": {
     "node": ">=18.18.0"

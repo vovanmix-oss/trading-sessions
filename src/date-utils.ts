@@ -30,6 +30,9 @@ export function dayOfWeek(year: number, month: number, day: number): number {
 }
 
 export function addCalendarDays(dateStr: string, deltaDays: number): string {
+  if (!Number.isInteger(deltaDays)) {
+    throw new RangeError(`deltaDays must be an integer, got ${deltaDays}`);
+  }
   const { year, month, day } = parseIsoDate(dateStr);
   const dt = new Date(Date.UTC(year, month - 1, day + deltaDays));
   return formatIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());

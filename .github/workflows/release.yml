@@ -30,7 +30,21 @@ jobs:
           if [ -n "$NPM_TOKEN" ]; then
             umask 077
             printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$HOME/.npmrc"
-            npm stage publish --provenance --access public --ignore-scripts
+            PKG_NAME=$(node -p "require('./package.json').name")
+            PKG_VER=$(node -p "require('./package.json').version")
+            if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+              echo "${PKG_NAME}@${PKG_VER} already live on npm; skipping."
+              exit 0
+            fi
+            OUT=$(npm stage publish --provenance --access public --ignore-scripts 2>&1) || {
+              echo "$OUT"
+              if echo "$OUT" | grep -qE "E409|Cannot stage previously published version"; then
+                echo "Version ${PKG_VER} already staged on npm; treating as idempotent success."
+                exit 0
+              fi
+              exit 1
+            }
+            echo "$OUT"
           else
             npm publish --provenance --access public --ignore-scripts
           fi

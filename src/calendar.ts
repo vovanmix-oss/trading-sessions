@@ -176,6 +176,9 @@ export class ExchangeCalendar {
   }
 
   addTradingDays(dateStr: string, offset: number): string {
+    if (!Number.isInteger(offset)) {
+      throw new RangeError(`offset must be an integer, got ${offset}`);
+    }
     if (offset === 0) {
       return this.isSession(dateStr) ? dateStr : this.nextSession(dateStr, false).date;
     }
@@ -206,6 +209,9 @@ export class ExchangeCalendar {
    * (returns false during weekends, holidays, pre/post-market, and Asian lunch breaks).
    */
   isOpenAt(utcMs: number): boolean {
+    if (!Number.isFinite(utcMs)) {
+      throw new RangeError(`utcMs must be a finite timestamp, got ${utcMs}`);
+    }
     const local = utcMsToLocalDateAndTime(utcMs, this.timeZone);
     const session = this.getSession(local.date);
     if (!session) return false;
