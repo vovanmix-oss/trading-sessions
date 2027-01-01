@@ -32,7 +32,8 @@
     "build": "tsc -p tsconfig.build.json && esbuild src/index.ts --bundle --platform=node --format=cjs --outfile=dist/index.cjs",
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
+    "verify:real": "node scripts/verify-real-corpus.mjs"
   },
   "repository": {
     "type": "git",

@@ -294,6 +294,7 @@ export function buildTokyoTseYear(year: number): YearSchedule {
 
 const HKEX_LUNAR_HOLIDAYS: Record<number, readonly [string, string][]> = {
   2024: [
+    ['2024-02-10', 'Lunar New Year Day'],
     ['2024-02-12', 'Lunar New Year Holiday'],
     ['2024-02-13', 'Lunar New Year Holiday'],
     ['2024-04-04', 'Ching Ming Festival'],
@@ -353,6 +354,7 @@ const HKEX_LUNAR_HOLIDAYS: Record<number, readonly [string, string][]> = {
     ['2029-10-16', 'Chung Yeung Festival'],
   ],
   2030: [
+    ['2030-02-03', 'Lunar New Year Day'],
     ['2030-02-04', 'Second Day of Lunar New Year'],
     ['2030-02-05', 'Third Day of Lunar New Year'],
     ['2030-02-06', 'Fourth Day of Lunar New Year'],
