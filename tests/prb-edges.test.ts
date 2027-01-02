@@ -46,7 +46,7 @@ describe('PR Review B regression suite for trading-sessions', () => {
     assert.equal(hkex.isSession('2023-07-03'), true); // Sat Jul 1 -> Mon Jul 3 OPEN!
 
     // Out-of-range lunar years throw RangeError rather than silently returning open LNY days
-    assert.throws(() => hkex.isSession('2022-02-01'), RangeError);
+    assert.throws(() => hkex.isSession('2009-02-01'), RangeError);
     assert.throws(() => hkex.isSession('2031-01-29'), RangeError);
   });
 
@@ -131,14 +131,14 @@ describe('PR Review B regression suite for trading-sessions', () => {
     assert.equal(JSON.parse(runCap(['--help', '--json']).out).ok, true);
 
     // Human-readable outputs
-    assert.match(runCap(['list']).out, /Supported exchanges \(10\)/);
+    assert.match(runCap(['list']).out, /Supported exchanges \(14\)/);
     assert.match(runCap(['session', 'XNYS', '2026-11-27']).out, /Early Close: Day after Thanksgiving/);
     assert.match(runCap(['session', 'XNYS', '2026-12-25']).out, /CLOSED \(Christmas Day\)/);
     assert.match(runCap(['range', 'XNYS', '2026-11-25', '2026-11-27']).out, /2 trading session/);
     assert.match(runCap(['settle', 'XNYS', '2024-05-28']).out, /settles 2024-05-29/);
 
     // JSON outputs
-    assert.equal(JSON.parse(runCap(['list', '--json']).out).length, 10);
+    assert.equal(JSON.parse(runCap(['list', '--json']).out).length, 14);
     assert.equal(JSON.parse(runCap(['session', 'XNYS', '2026-12-25', '--json']).out).isOpen, false);
     assert.equal(JSON.parse(runCap(['range', 'XNYS', '2026-11-25', '2026-11-27', '--json']).out).length, 2);
     assert.equal(JSON.parse(runCap(['settle', 'XNYS', '2024-05-28', '--json']).out).settlementDate, '2024-05-29');
@@ -169,6 +169,6 @@ describe('PR Review B regression suite for trading-sessions', () => {
     const req = createRequire(import.meta.url);
     const cjs = req('../dist/index.cjs');
     assert.equal(typeof cjs.getCalendar, 'function');
-    assert.equal(cjs.listSupportedExchanges().length, 10);
+    assert.equal(cjs.listSupportedExchanges().length, 14);
   });
 });

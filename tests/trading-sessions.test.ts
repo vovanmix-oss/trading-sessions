@@ -86,5 +86,5 @@ test('London (XLON) & Hong Kong (XHKG) special closures and half-day break suppr
   assert.equal(xmasEveHk.closeLocal, '12:00');
   assert.equal(xmasEveHk.breakStartLocal, null); // Half-day closes at 12:00, no afternoon session
   assert.equal(xmasEveHk.tradingMinutes, 150);
-  assert.equal(listSupportedExchanges().length, 10);
+  assert.equal(listSupportedExchanges().length, 14);
 });

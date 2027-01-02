@@ -7,12 +7,14 @@ import { getCalendar, listSupportedExchanges } from './calendar.js';
 const HELP = `Usage:
   trading-sessions list [--json]
   trading-sessions session <MIC> <YYYY-MM-DD> [--json]
+  trading-sessions schedule <MIC> <YYYY-MM-DD> [--json]
+  trading-sessions phase <MIC> <ISO_UTC_TIMESTAMP|EPOCH_MS> [--json]
   trading-sessions range <MIC> <START> <END> [--json]
   trading-sessions settle <MIC> <TRADE_DATE> [--json]
 
 Exit codes:
   0  Success
-  2  CLI usage, unknown flag/MIC, or invalid/out-of-range ISO date
+  2  CLI usage, unknown flag/MIC, or invalid/out-of-range ISO date/timestamp
 `;
 
 export interface CliIo {
@@ -38,6 +40,17 @@ function emitCliError(io: CliIo, asJson: boolean, message: string): number {
   return 2;
 }
 
+function parseTimestampArg(raw: string): number {
+  if (/^-?\d+$/.test(raw)) {
+    return Number(raw);
+  }
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) {
+    throw new Error(`Invalid UTC timestamp '${raw}' (expected ISO-8601 timestamp or epoch milliseconds)`);
+  }
+  return ms;
+}
+
 export function runCli(argv: readonly string[], io: CliIo = defaultIo): number {
   const asJson = argv.includes('--json');
   if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) {
@@ -60,7 +73,7 @@ export function runCli(argv: readonly string[], io: CliIo = defaultIo): number {
 
   const cmd = positionals[0];
   if (!cmd) {
-    return emitCliError(io, asJson, 'missing subcommand (expected list, session, range, or settle)');
+    return emitCliError(io, asJson, 'missing subcommand (expected list, session, schedule, phase, range, or settle)');
   }
 
   try {
@@ -94,6 +107,37 @@ export function runCli(argv: readonly string[], io: CliIo = defaultIo): number {
         );
       } else {
         io.stdout(`${cal.mic} ${date}: CLOSED (${cal.holidayReason(date)})\n`);
+      }
+      return 0;
+    }
+    if (cmd === 'schedule') {
+      if (positionals.length !== 3) throw new Error('schedule requires <MIC> <YYYY-MM-DD>');
+      const cal = getCalendar(positionals[1]!);
+      const sched = cal.getSessionSchedule(positionals[2]!);
+      if (asJson) {
+        io.stdout(JSON.stringify(sched, null, 2) + '\n');
+      } else {
+        const parts: string[] = [];
+        if (sched.preMarket) parts.push(`pre=${sched.preMarket.startLocal}-${sched.preMarket.endLocal}`);
+        if (sched.regular) parts.push(`reg=${sched.regular.openLocal}-${sched.regular.closeLocal}`);
+        if (sched.afterHours) parts.push(`ah=${sched.afterHours.startLocal}-${sched.afterHours.endLocal}`);
+        if (sched.overnightAts) parts.push(`overnight=${sched.overnightAts.startLocal}-${sched.overnightAts.endLocal}(+1d)`);
+        io.stdout(
+          `${cal.mic} ${sched.date}: ${parts.length > 0 ? parts.join(' | ') : `CLOSED (${sched.holidayReason})`}\n`,
+        );
+      }
+      return 0;
+    }
+    if (cmd === 'phase') {
+      if (positionals.length !== 3) throw new Error('phase requires <MIC> <ISO_UTC_TIMESTAMP|EPOCH_MS>');
+      const cal = getCalendar(positionals[1]!);
+      const utcMs = parseTimestampArg(positionals[2]!);
+      const phase = cal.getPhaseAt(utcMs);
+      const isOpenRegular = phase === 'regular';
+      if (asJson) {
+        io.stdout(JSON.stringify({ mic: cal.mic, utcMs, phase, isOpenRegular }) + '\n');
+      } else {
+        io.stdout(`${cal.mic} @ ${new Date(utcMs).toISOString()}: ${phase}\n`);
       }
       return 0;
     }

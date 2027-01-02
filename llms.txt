@@ -1,20 +1,17 @@
 # trading-sessions
 
-> Zero-dependency TypeScript global stock & equity-index exchange trading calendar, early-close schedule, DST-accurate UTC session window, and T+1/T+2 regular-way settlement engine (`Node.js >= 18.18.0`, Bun, Deno, Cloudflare Workers, browsers).
+> Zero-dependency TypeScript global stock & equity-index exchange trading calendar across 14 ISO 10383 MICs, multi-phase intraday & 24-hour overnight ATS session engine (`pre_market`, `regular`, `lunch_break`, `after_hours`, `overnight_ats`), early-close schedule, DST-accurate UTC window resolver, and T+1/T+2/T+3 regular-way settlement engine (`Node.js >= 18.18.0`, Bun, Deno, Cloudflare Workers, browsers).
 
-## Supported Exchanges (ISO 10383 MIC + Aliases)
-- US: `XNYS` (`NYSE`), `XNAS` (`NASDAQ`), `XCBO` (`CBOE`), `XCME` (`CME`, RTH US Equity Index `08:30–15:00` CT / `12:15` CT early close)
-- Canada: `XTSE` (`TSX`)
-- UK: `XLON` (`LSE`)
-- Europe: `XETR` (`XETRA`, closed Dec 24 & Dec 31, open Oct 3), `XPAR` (`EURONEXT`, `14:05` CET half-days Dec 24 & Dec 31)
-- Asia: `XTKS` (`TSE`, `JPX`; supported years `1980..2099`), `XHKG` (`HKEX`; supported years `2023..2030` official lunar schedules, Cap. 149 Sunday-only substitution)
+## Supported Exchanges (14 ISO 10383 MICs + Aliases)
+- Americas: `XNYS` (`NYSE`), `XNAS` (`NASDAQ`), `XCBO` (`CBOE`), `XCME` (`CME`, RTH US Equity Index `08:30–15:00` CT / `12:15` CT early close), `XTSE` (`TSX`)
+- UK & Europe: `XLON` (`LSE`), `XETR` (`XETRA`, closed Dec 24 & Dec 31, open Oct 3), `XPAR` (`EURONEXT`, `14:05` CET half-days Dec 24 & Dec 31)
+- Asia-Pacific: `XTKS` (`TSE`, `JPX`; `1980..2099`), `XHKG` (`HKEX`; `2010..2030` official lunar schedules, Cap. 149 Sunday-only substitution), `XASX` (`ASX` Sydney; `10:00–16:00` / `14:10` early closes), `XKRX` (`KRX`, `KOSPI`; `2010..2030`), `XSES` (`SGX`; `2010..2030`), `XNSE` (`NSE`, `XBOM`, `BSE` India; `2010..2030`, `T+1` from `2023-01-27`)
 
 ## Primary Exports (`import { ... } from 'trading-sessions'`)
 - `getCalendar(micOrAlias)`, `listSupportedExchanges()`, `ExchangeCalendar`
-- `cal.getSession(date)`, `cal.isSession(date)`, `cal.holidayReason(date)`, `cal.isOpenAt(utcMs)`, `cal.nextSession(date, inclusive?)`, `cal.previousSession(date, inclusive?)`, `cal.addTradingDays(date, offset)`, `cal.sessionsInRange(start, end)`, `cal.settlementDate(tradeDate)`
+- `cal.getSession(date)`, `cal.getSessionSchedule(date)`, `cal.getPhaseAt(utcMs)`, `cal.isSession(date)`, `cal.holidayReason(date)`, `cal.isOpenAt(utcMs)`, `cal.nextSession(date, inclusive?)`, `cal.previousSession(date, inclusive?)`, `cal.addTradingDays(date, offset)`, `cal.sessionsInRange(start, end)`, `cal.settlementDate(tradeDate)`
 - Date/DST utilities: `parseIsoDate`, `formatIsoDate`, `dayOfWeek`, `addCalendarDays`, `easterSunday`, `nthWeekdayOfMonth`, `lastWeekdayOfMonth`, `zonedWallTimeToUtcMs`, `utcMsToLocalDateAndTime`, `MAX_VALID_DATE_UTC_MS`, `HKEX_SUPPORTED_YEAR_RANGE`
 
 ## CLI
-- `npx trading-sessions list|session|range|settle ... [--json]`
-- Default output is concise human-readable text; `--json` emits deterministic JSON on stdout (including `{ ok: false, error, exitCode: 2 }` on errors).
-- Exit codes: `0` success, `2` usage/flag/MIC/date error.
+- `npx trading-sessions list|session|schedule|phase|range|settle ... [--json]`
+- Exit codes: `0` success, `2` usage/flag/MIC/date error (structured JSON on stdout when `--json` is passed).
