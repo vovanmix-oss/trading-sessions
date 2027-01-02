@@ -9,60 +9,128 @@ const HELP = `Usage:
   trading-sessions session <MIC> <YYYY-MM-DD> [--json]
   trading-sessions range <MIC> <START> <END> [--json]
   trading-sessions settle <MIC> <TRADE_DATE> [--json]
+
+Exit codes:
+  0  Success
+  2  CLI usage, unknown flag/MIC, or invalid/out-of-range ISO date
 `;
 
-export function runCli(argv: readonly string[]): number {
-  const args = argv.filter((a) => a !== '--json');
-  const cmd = args[0];
-  if (!cmd || cmd === '-h' || cmd === '--help') {
-    process.stdout.write(HELP);
+export interface CliIo {
+  stdout: (chunk: string) => void;
+  stderr: (chunk: string) => void;
+}
+
+const defaultIo: CliIo = {
+  stdout: (s) => {
+    process.stdout.write(s);
+  },
+  stderr: (s) => {
+    process.stderr.write(s);
+  },
+};
+
+function emitCliError(io: CliIo, asJson: boolean, message: string): number {
+  if (asJson) {
+    io.stdout(JSON.stringify({ ok: false, error: message, exitCode: 2 }) + '\n');
+  } else {
+    io.stderr(`trading-sessions error: ${message}\n`);
+  }
+  return 2;
+}
+
+export function runCli(argv: readonly string[], io: CliIo = defaultIo): number {
+  const asJson = argv.includes('--json');
+  if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) {
+    if (asJson && (argv.includes('-h') || argv.includes('--help'))) {
+      io.stdout(JSON.stringify({ ok: true, usage: HELP.trim() }) + '\n');
+      return 0;
+    }
+    io.stdout(HELP);
     return 0;
   }
+
+  const positionals: string[] = [];
+  for (const arg of argv) {
+    if (arg === '--json') continue;
+    if (arg.startsWith('-')) {
+      return emitCliError(io, asJson, `unknown option '${arg}'`);
+    }
+    positionals.push(arg);
+  }
+
+  const cmd = positionals[0];
+  if (!cmd) {
+    return emitCliError(io, asJson, 'missing subcommand (expected list, session, range, or settle)');
+  }
+
   try {
     if (cmd === 'list') {
-      process.stdout.write(JSON.stringify(listSupportedExchanges(), null, 2) + '\n');
+      if (positionals.length !== 1) throw new Error('list takes no positional arguments');
+      const mics = listSupportedExchanges();
+      if (asJson) {
+        io.stdout(JSON.stringify(mics, null, 2) + '\n');
+      } else {
+        io.stdout(`Supported exchanges (${mics.length}): ${mics.join(', ')}\n`);
+      }
       return 0;
     }
     if (cmd === 'session') {
-      if (!args[1] || !args[2]) throw new Error('session requires <MIC> <YYYY-MM-DD>');
-      const cal = getCalendar(args[1]);
-      const date = args[2];
+      if (positionals.length !== 3) throw new Error('session requires <MIC> <YYYY-MM-DD>');
+      const cal = getCalendar(positionals[1]!);
+      const date = positionals[2]!;
       const session = cal.getSession(date);
-      process.stdout.write(
-        JSON.stringify(
-          session ?? { mic: cal.mic, date, isOpen: false, holidayReason: cal.holidayReason(date) },
-          null,
-          2,
-        ) + '\n',
-      );
+      if (asJson) {
+        io.stdout(
+          JSON.stringify(
+            session ?? { mic: cal.mic, date, isOpen: false, holidayReason: cal.holidayReason(date) },
+            null,
+            2,
+          ) + '\n',
+        );
+      } else if (session) {
+        const earlyNote = session.isEarlyClose ? `, Early Close: ${session.earlyCloseReason}` : '';
+        io.stdout(
+          `${cal.mic} ${session.date}: OPEN ${session.openLocal}–${session.closeLocal} ${session.timeZone} (${session.tradingMinutes} min${earlyNote})\n`,
+        );
+      } else {
+        io.stdout(`${cal.mic} ${date}: CLOSED (${cal.holidayReason(date)})\n`);
+      }
       return 0;
     }
     if (cmd === 'range') {
-      if (!args[1] || !args[2] || !args[3]) throw new Error('range requires <MIC> <START> <END>');
-      const cal = getCalendar(args[1]);
-      const sessions = cal.sessionsInRange(args[2], args[3]);
-      process.stdout.write(JSON.stringify(sessions, null, 2) + '\n');
+      if (positionals.length !== 4) throw new Error('range requires <MIC> <START> <END>');
+      const cal = getCalendar(positionals[1]!);
+      const sessions = cal.sessionsInRange(positionals[2]!, positionals[3]!);
+      if (asJson) {
+        io.stdout(JSON.stringify(sessions, null, 2) + '\n');
+      } else {
+        io.stdout(`${cal.mic} ${positionals[2]}..${positionals[3]}: ${sessions.length} trading session(s)\n`);
+        for (const s of sessions) {
+          io.stdout(`  ${s.date} ${s.openLocal}–${s.closeLocal} (${s.tradingMinutes}m${s.isEarlyClose ? ' early' : ''})\n`);
+        }
+      }
       return 0;
     }
     if (cmd === 'settle') {
-      if (!args[1] || !args[2]) throw new Error('settle requires <MIC> <TRADE_DATE>');
-      const cal = getCalendar(args[1]);
-      const tradeDate = args[2];
-      process.stdout.write(
-        JSON.stringify({ mic: cal.mic, tradeDate, settlementDate: cal.settlementDate(tradeDate) }) + '\n',
-      );
+      if (positionals.length !== 3) throw new Error('settle requires <MIC> <TRADE_DATE>');
+      const cal = getCalendar(positionals[1]!);
+      const tradeDate = positionals[2]!;
+      const settlementDate = cal.settlementDate(tradeDate);
+      if (asJson) {
+        io.stdout(JSON.stringify({ mic: cal.mic, tradeDate, settlementDate }) + '\n');
+      } else {
+        io.stdout(`${cal.mic} trade ${tradeDate} -> settles ${settlementDate}\n`);
+      }
       return 0;
     }
-    process.stderr.write(`trading-sessions error: unknown subcommand '${cmd}'\n`);
-    return 2;
+    return emitCliError(io, asJson, `unknown subcommand '${cmd}'`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`trading-sessions error: ${msg}\n`);
-    return 2;
+    return emitCliError(io, asJson, msg);
   }
 }
 
-function isDirect(metaUrl: string, argv1: string | undefined): boolean {
+export function isDirect(metaUrl: string, argv1: string | undefined): boolean {
   if (!argv1) return false;
   try {
     return realpathSync(fileURLToPath(metaUrl)) === realpathSync(resolve(argv1));
@@ -71,6 +139,7 @@ function isDirect(metaUrl: string, argv1: string | undefined): boolean {
   }
 }
 
+/* v8 ignore next 3 */
 if (isDirect(import.meta.url, process.argv[1])) {
   process.exitCode = runCli(process.argv.slice(2));
 }

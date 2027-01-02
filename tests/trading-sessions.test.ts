@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { getCalendar, listSupportedExchanges, zonedWallTimeToUtcMs } from '../src/index.js';
 
 test('NYSE (XNYS): holidays, Juneteenth epoch, ad-hoc closures, Black Friday early close, and DST UTC timestamps', () => {

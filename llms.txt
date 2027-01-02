@@ -1,18 +1,20 @@
 # trading-sessions
 
-> Zero-dependency TypeScript global stock exchange trading calendar, early-close schedule, DST-accurate UTC session window, and T+1/T+2 settlement engine.
+> Zero-dependency TypeScript global stock & equity-index exchange trading calendar, early-close schedule, DST-accurate UTC session window, and T+1/T+2 regular-way settlement engine (`Node.js >= 18.18.0`, Bun, Deno, Cloudflare Workers, browsers).
 
-## Supported Exchanges (ISO 10383 MIC)
-- US: `XNYS` (NYSE), `XNAS` (NASDAQ), `XCBO` (CBOE), `XCME` (CME)
-- Canada: `XTSE` (TSX)
-- UK: `XLON` (LSE)
-- Europe: `XETR` (XETRA), `XPAR` (Euronext Paris)
-- Asia: `XTKS` (TSE/JPX), `XHKG` (HKEX)
+## Supported Exchanges (ISO 10383 MIC + Aliases)
+- US: `XNYS` (`NYSE`), `XNAS` (`NASDAQ`), `XCBO` (`CBOE`), `XCME` (`CME`, RTH US Equity Index `08:30–15:00` CT / `12:15` CT early close)
+- Canada: `XTSE` (`TSX`)
+- UK: `XLON` (`LSE`)
+- Europe: `XETR` (`XETRA`, closed Dec 24 & Dec 31, open Oct 3), `XPAR` (`EURONEXT`, `14:05` CET half-days Dec 24 & Dec 31)
+- Asia: `XTKS` (`TSE`, `JPX`; supported years `1980..2099`), `XHKG` (`HKEX`; supported years `2023..2030` official lunar schedules, Cap. 149 Sunday-only substitution)
 
-## Primary Exports
-- `getCalendar(mic)`, `listSupportedExchanges()`
-- `cal.getSession(date)`, `cal.isSession(date)`, `cal.holidayReason(date)`, `cal.isOpenAt(utcMs)`, `cal.addTradingDays(date, offset)`, `cal.sessionsInRange(start, end)`, `cal.settlementDate(tradeDate)`
+## Primary Exports (`import { ... } from 'trading-sessions'`)
+- `getCalendar(micOrAlias)`, `listSupportedExchanges()`, `ExchangeCalendar`
+- `cal.getSession(date)`, `cal.isSession(date)`, `cal.holidayReason(date)`, `cal.isOpenAt(utcMs)`, `cal.nextSession(date, inclusive?)`, `cal.previousSession(date, inclusive?)`, `cal.addTradingDays(date, offset)`, `cal.sessionsInRange(start, end)`, `cal.settlementDate(tradeDate)`
+- Date/DST utilities: `parseIsoDate`, `formatIsoDate`, `dayOfWeek`, `addCalendarDays`, `easterSunday`, `nthWeekdayOfMonth`, `lastWeekdayOfMonth`, `zonedWallTimeToUtcMs`, `utcMsToLocalDateAndTime`, `MAX_VALID_DATE_UTC_MS`, `HKEX_SUPPORTED_YEAR_RANGE`
 
 ## CLI
-- `trading-sessions list|session|range|settle ... [--json]`
-- Exit codes: `0` success, `2` usage/MIC/date error.
+- `npx trading-sessions list|session|range|settle ... [--json]`
+- Default output is concise human-readable text; `--json` emits deterministic JSON on stdout (including `{ ok: false, error, exitCode: 2 }` on errors).
+- Exit codes: `0` success, `2` usage/flag/MIC/date error.

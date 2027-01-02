@@ -65,12 +65,10 @@ export function buildUsEquityYear(year: number): YearSchedule {
   }
 
   // Early closes (13:00 ET):
-  // 1. Day after Thanksgiving (Black Friday)
   const blackFriday = addCalendarDays(thanksgiving, 1);
   if (!holidays.has(blackFriday)) {
     earlyCloses.set(blackFriday, { closeLocal: '13:00', reason: 'Day after Thanksgiving' });
   }
-  // 2. July 3 when July 4 falls on Tue, Wed, Thu, or Fri (i.e. July 3 is Mon..Thu and not already observed holiday)
   const july4Dow = dayOfWeek(year, 7, 4);
   if (july4Dow >= 2 && july4Dow <= 5) {
     const july3 = formatIsoDate(year, 7, 3);
@@ -78,7 +76,6 @@ export function buildUsEquityYear(year: number): YearSchedule {
       earlyCloses.set(july3, { closeLocal: '13:00', reason: 'Day before Independence Day' });
     }
   }
-  // 3. Dec 24 when Dec 25 falls on Tue..Sat (Dec 24 is Mon..Fri and not observed Christmas)
   const dec24Dow = dayOfWeek(year, 12, 24);
   if (dec24Dow >= 1 && dec24Dow <= 5) {
     const dec24 = formatIsoDate(year, 12, 24);
@@ -90,10 +87,30 @@ export function buildUsEquityYear(year: number): YearSchedule {
   return { holidays, earlyCloses };
 }
 
-function addWeekendSubstitutePair(holidays: Map<string, string>, year: number, month: number, day1: number, name1: string, name2: string): void {
+/**
+ * CME RTH US Equity Index schedule (`America/Chicago`): shares US full-day closures,
+ * with `12:15` CT (`13:15` ET) early closes on Black Friday, July 3, and Christmas Eve.
+ */
+export function buildUsCmeRthYear(year: number): YearSchedule {
+  const base = buildUsEquityYear(year);
+  const earlyCloses = new Map<string, { closeLocal: string; reason: string }>();
+  for (const [dt, info] of base.earlyCloses) {
+    earlyCloses.set(dt, { closeLocal: '12:15', reason: info.reason });
+  }
+  return { holidays: base.holidays, earlyCloses };
+}
+
+function addWeekendSubstitutePair(
+  holidays: Map<string, string>,
+  year: number,
+  month: number,
+  day1: number,
+  name1: string,
+  name2: string,
+): void {
   const dow1 = dayOfWeek(year, month, day1);
   if (dow1 === 6) {
-    // Sat + Sun -> observed Mon + Tue
+    // Sat + Sun -> observed Mon + Tue (UK & Canada)
     holidays.set(addCalendarDays(formatIsoDate(year, month, day1), 2), `${name1} (Observed)`);
     holidays.set(addCalendarDays(formatIsoDate(year, month, day1), 3), `${name2} (Observed)`);
   } else if (dow1 === 0) {
@@ -115,6 +132,36 @@ function observeNextMonday(year: number, month: number, day: number): string {
   if (dow === 6) return addCalendarDays(formatIsoDate(year, month, day), 2);
   if (dow === 0) return addCalendarDays(formatIsoDate(year, month, day), 1);
   return formatIsoDate(year, month, day);
+}
+
+/**
+ * Hong Kong General Holidays Ordinance (Cap. 149): ONLY Sunday general holidays carry over
+ * to Monday; Saturday general holidays fall on Saturday with NO Monday market closure.
+ */
+function observeHkSundayOnly(year: number, month: number, day: number): string | null {
+  const dow = dayOfWeek(year, month, day);
+  if (dow === 6) return null;
+  if (dow === 0) return addCalendarDays(formatIsoDate(year, month, day), 1);
+  return formatIsoDate(year, month, day);
+}
+
+function addHkChristmasHolidays(holidays: Map<string, string>, year: number): void {
+  const dow25 = dayOfWeek(year, 12, 25);
+  if (dow25 === 6) {
+    // Dec 25 Sat (not substituted in HK), Dec 26 Sun -> only Monday Dec 27 is First Weekday after Christmas!
+    holidays.set(formatIsoDate(year, 12, 27), 'First Weekday after Christmas');
+  } else if (dow25 === 0) {
+    // Dec 25 Sun -> Mon Dec 26 & Tue Dec 27 closed
+    holidays.set(formatIsoDate(year, 12, 26), 'First Weekday after Christmas');
+    holidays.set(formatIsoDate(year, 12, 27), 'Second Weekday after Christmas');
+  } else if (dow25 === 5) {
+    // Dec 25 Fri, Dec 26 Sat -> Fri Dec 25 & Mon Dec 28 closed
+    holidays.set(formatIsoDate(year, 12, 25), 'Christmas Day');
+    holidays.set(formatIsoDate(year, 12, 28), 'First Weekday after Christmas');
+  } else {
+    holidays.set(formatIsoDate(year, 12, 25), 'Christmas Day');
+    holidays.set(formatIsoDate(year, 12, 26), 'First Weekday after Christmas');
+  }
 }
 
 const UK_ADHOC_CLOSURES: Record<string, string> = {
@@ -187,7 +234,7 @@ export function buildCanadaTsxYear(year: number): YearSchedule {
   return { holidays, earlyCloses };
 }
 
-export function buildEuropeanYear(year: number, includeDec31Holiday: boolean): YearSchedule {
+export function buildEuropeanYear(year: number, includeDec24And31FullClosure: boolean): YearSchedule {
   const holidays = new Map<string, string>();
   const earlyCloses = new Map<string, { closeLocal: string; reason: string }>();
 
@@ -202,9 +249,7 @@ export function buildEuropeanYear(year: number, includeDec31Holiday: boolean): Y
   if (dayOfWeek(year, 5, 1) >= 1 && dayOfWeek(year, 5, 1) <= 5) {
     holidays.set(formatIsoDate(year, 5, 1), 'Labour Day');
   }
-  if (includeDec31Holiday && dayOfWeek(year, 10, 3) >= 1 && dayOfWeek(year, 10, 3) <= 5) {
-    holidays.set(formatIsoDate(year, 10, 3), 'German Unity Day');
-  }
+  // Note: Deutsche Börse XETRA trades normally on Oct 3 (German Unity Day)!
 
   for (const [d, label] of [
     [24, 'Christmas Eve'],
@@ -213,7 +258,7 @@ export function buildEuropeanYear(year: number, includeDec31Holiday: boolean): Y
   ] as const) {
     const dow = dayOfWeek(year, 12, d);
     if (dow >= 1 && dow <= 5) {
-      if (d === 24 && !includeDec31Holiday) {
+      if (d === 24 && !includeDec24And31FullClosure) {
         earlyCloses.set(formatIsoDate(year, 12, 24), { closeLocal: '14:05', reason: label });
       } else {
         holidays.set(formatIsoDate(year, 12, d), label);
@@ -222,7 +267,7 @@ export function buildEuropeanYear(year: number, includeDec31Holiday: boolean): Y
   }
   const dec31Dow = dayOfWeek(year, 12, 31);
   if (dec31Dow >= 1 && dec31Dow <= 5) {
-    if (includeDec31Holiday) {
+    if (includeDec24And31FullClosure) {
       holidays.set(formatIsoDate(year, 12, 31), "New Year's Eve");
     } else {
       earlyCloses.set(formatIsoDate(year, 12, 31), { closeLocal: '14:05', reason: "New Year's Eve" });
@@ -232,8 +277,10 @@ export function buildEuropeanYear(year: number, includeDec31Holiday: boolean): Y
 }
 
 export function buildTokyoTseYear(year: number): YearSchedule {
+  if (!Number.isInteger(year) || year < 1980 || year > 2099) {
+    throw new RangeError(`Tokyo Stock Exchange (XTKS) equinox calendar supports years 1980..2099, got ${year}`);
+  }
   const baseNational = new Map<string, string>();
-  // Exchange annual closures Jan 1..3 and Dec 31
   const holidays = new Map<string, string>([
     [formatIsoDate(year, 1, 1), "New Year's Day"],
     [formatIsoDate(year, 1, 2), 'Market Holiday (Jan 2)'],
@@ -245,6 +292,7 @@ export function buildTokyoTseYear(year: number): YearSchedule {
   baseNational.set(nthWeekdayOfMonth(year, 1, 1, 2), 'Coming of Age Day');
   baseNational.set(formatIsoDate(year, 2, 11), 'National Foundation Day');
   if (year >= 2020) baseNational.set(formatIsoDate(year, 2, 23), "Emperor's Birthday");
+  else if (year >= 1989 && year <= 2018) baseNational.set(formatIsoDate(year, 12, 23), "Emperor's Birthday");
 
   // Astronomical Vernal & Autumnal Equinox formulas (1980..2099 JST)
   const vernalDay = Math.floor(20.8431 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
@@ -254,15 +302,27 @@ export function buildTokyoTseYear(year: number): YearSchedule {
   baseNational.set(formatIsoDate(year, 5, 3), 'Constitution Memorial Day');
   baseNational.set(formatIsoDate(year, 5, 4), 'Greenery Day');
   baseNational.set(formatIsoDate(year, 5, 5), "Children's Day");
-  baseNational.set(nthWeekdayOfMonth(year, 7, 1, 3), 'Marine Day');
-  if (year >= 2016) baseNational.set(formatIsoDate(year, 8, 11), 'Mountain Day');
+
+  // Tokyo 2020/2021 Olympic special statutory holiday shifts
+  if (year === 2020) {
+    baseNational.set('2020-07-23', 'Marine Day');
+    baseNational.set('2020-07-24', 'Sports Day');
+    baseNational.set('2020-08-10', 'Mountain Day');
+  } else if (year === 2021) {
+    baseNational.set('2021-07-22', 'Marine Day');
+    baseNational.set('2021-07-23', 'Sports Day');
+    baseNational.set('2021-08-08', 'Mountain Day');
+  } else {
+    baseNational.set(nthWeekdayOfMonth(year, 7, 1, 3), 'Marine Day');
+    if (year >= 2016) baseNational.set(formatIsoDate(year, 8, 11), 'Mountain Day');
+    baseNational.set(nthWeekdayOfMonth(year, 10, 1, 2), 'Sports Day');
+  }
+
   baseNational.set(nthWeekdayOfMonth(year, 9, 1, 3), 'Respect for the Aged Day');
   baseNational.set(formatIsoDate(year, 9, autumnalDay), 'Autumnal Equinox Day');
-  baseNational.set(nthWeekdayOfMonth(year, 10, 1, 2), 'Sports Day');
   baseNational.set(formatIsoDate(year, 11, 3), 'Culture Day');
   baseNational.set(formatIsoDate(year, 11, 23), 'Labor Thanksgiving Day');
 
-  // Japanese Substitute Holiday rule (Sunday national holiday -> next non-holiday weekday)
   const sortedNat = Array.from(baseNational.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   for (const [dt, name] of sortedNat) {
     holidays.set(dt, name);
@@ -277,7 +337,6 @@ export function buildTokyoTseYear(year: number): YearSchedule {
       holidays.set(sub, `${name} (Substitute)`);
     }
   }
-  // Citizens' Holiday sandwich rule (a non-Sunday weekday sandwiched between two national holidays, e.g. Sep 22)
   for (const [dt] of sortedNat) {
     const mid = addCalendarDays(dt, 1);
     const after = addCalendarDays(dt, 2);
@@ -291,8 +350,20 @@ export function buildTokyoTseYear(year: number): YearSchedule {
   return { holidays, earlyCloses: new Map() };
 }
 
+export const HKEX_SUPPORTED_YEAR_RANGE = [2023, 2030] as const;
 
 const HKEX_LUNAR_HOLIDAYS: Record<number, readonly [string, string][]> = {
+  2023: [
+    ['2023-01-22', 'Lunar New Year Day'],
+    ['2023-01-23', 'Second Day of Lunar New Year'],
+    ['2023-01-24', 'Third Day of Lunar New Year'],
+    ['2023-01-25', 'Fourth Day of Lunar New Year'],
+    ['2023-04-05', 'Ching Ming Festival'],
+    ['2023-05-26', "Buddha's Birthday"],
+    ['2023-06-22', 'Tuen Ng Festival'],
+    ['2023-09-30', 'Day Following Mid-Autumn Festival'],
+    ['2023-10-23', 'Chung Yeung Festival'],
+  ],
   2024: [
     ['2024-02-10', 'Lunar New Year Day'],
     ['2024-02-12', 'Lunar New Year Holiday'],
@@ -367,26 +438,37 @@ const HKEX_LUNAR_HOLIDAYS: Record<number, readonly [string, string][]> = {
 };
 
 export function buildHkexYear(year: number): YearSchedule {
+  const lunarRows = HKEX_LUNAR_HOLIDAYS[year];
+  if (!lunarRows) {
+    throw new RangeError(
+      `HKEX (XHKG) lunar holiday schedule is supported for years ${HKEX_SUPPORTED_YEAR_RANGE[0]}..${HKEX_SUPPORTED_YEAR_RANGE[1]}, got ${year}`,
+    );
+  }
   const holidays = new Map<string, string>();
   const earlyCloses = new Map<string, { closeLocal: string; reason: string }>();
 
-  holidays.set(observeNextMonday(year, 1, 1), "New Year's Day");
+  const ny = observeHkSundayOnly(year, 1, 1);
+  if (ny) holidays.set(ny, "New Year's Day");
   const e = easterSunday(year);
   const eStr = formatIsoDate(e.year, e.month, e.day);
   holidays.set(addCalendarDays(eStr, -2), 'Good Friday');
   holidays.set(addCalendarDays(eStr, 1), 'Easter Monday');
-  holidays.set(observeNextMonday(year, 5, 1), 'Labour Day');
-  holidays.set(observeNextMonday(year, 7, 1), 'HKSAR Establishment Day');
-  holidays.set(observeNextMonday(year, 10, 1), 'National Day');
-  addWeekendSubstitutePair(holidays, year, 12, 25, 'Christmas Day', 'First Weekday after Christmas');
-  for (const [iso, label] of HKEX_LUNAR_HOLIDAYS[year] ?? []) {
+  const labour = observeHkSundayOnly(year, 5, 1);
+  if (labour) holidays.set(labour, 'Labour Day');
+  const hksar = observeHkSundayOnly(year, 7, 1);
+  if (hksar) holidays.set(hksar, 'HKSAR Establishment Day');
+  const nat = observeHkSundayOnly(year, 10, 1);
+  if (nat) holidays.set(nat, 'National Day');
+  addHkChristmasHolidays(holidays, year);
+
+  for (const [iso, label] of lunarRows) {
     const [yS, mS, dS] = iso.split('-');
     const dow = dayOfWeek(Number(yS), Number(mS), Number(dS));
     if (dow >= 1 && dow <= 5) {
       holidays.set(iso, label);
     }
   }
-  const lnyFirst = (HKEX_LUNAR_HOLIDAYS[year] ?? [])[0]?.[0];
+  const lnyFirst = lunarRows[0]?.[0];
   if (lnyFirst) {
     const lnyEve = addCalendarDays(lnyFirst, -1);
     const [yS, mS, dS] = lnyEve.split('-');

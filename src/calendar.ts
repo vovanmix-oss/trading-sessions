@@ -1,6 +1,8 @@
 import {
+  MAX_VALID_DATE_UTC_MS,
   addCalendarDays,
   dayOfWeek,
+  formatIsoDate,
   parseIsoDate,
   utcMsToLocalDateAndTime,
   zonedWallTimeToUtcMs,
@@ -11,6 +13,7 @@ import {
   buildHkexYear,
   buildTokyoTseYear,
   buildUkLseYear,
+  buildUsCmeRthYear,
   buildUsEquityYear,
   type YearSchedule,
 } from './holidays.js';
@@ -55,6 +58,8 @@ export interface ExchangeConfig {
   buildYear: (year: number) => YearSchedule;
 }
 
+const MAX_TRADING_DAY_OFFSET = 10_000;
+
 function hhmmToMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':');
   return Number(h) * 60 + Number(m);
@@ -85,9 +90,11 @@ export class ExchangeCalendar {
 
   holidayReason(dateStr: string): string | null {
     const { year, month, day } = parseIsoDate(dateStr);
+    const sched = this.getYear(year);
     const dow = dayOfWeek(year, month, day);
     if (dow === 0 || dow === 6) return 'Weekend';
-    return this.getYear(year).holidays.get(dateStr) ?? null;
+    const canonical = formatIsoDate(year, month, day);
+    return sched.holidays.get(canonical) ?? null;
   }
 
   isSession(dateStr: string): boolean {
@@ -95,29 +102,29 @@ export class ExchangeCalendar {
   }
 
   getSession(dateStr: string): TradingSession | null {
-    const { year } = parseIsoDate(dateStr);
-    if (!this.isSession(dateStr)) return null;
+    const { year, month, day } = parseIsoDate(dateStr);
+    const canonical = formatIsoDate(year, month, day);
+    if (!this.isSession(canonical)) return null;
 
     const sched = this.getYear(year);
-    const early = sched.earlyCloses.get(dateStr);
+    const early = sched.earlyCloses.get(canonical);
     const openLocal = this.cfg.openLocal;
-    const closeLocal = early ? early.closeLocal : this.cfg.closeLocal(dateStr);
+    const closeLocal = early ? early.closeLocal : this.cfg.closeLocal(canonical);
 
     let breakStartLocal: string | null = null;
     let breakEndLocal: string | null = null;
     if (this.cfg.breakLocal) {
       const [bs, be] = this.cfg.breakLocal;
-      // If early close occurs at or before break end (e.g. HKEX Dec 24 closes at 12:00), omit afternoon break
       if (hhmmToMinutes(closeLocal) > hhmmToMinutes(be)) {
         breakStartLocal = bs;
         breakEndLocal = be;
       }
     }
 
-    const openUtcMs = zonedWallTimeToUtcMs(dateStr, openLocal, this.timeZone);
-    const closeUtcMs = zonedWallTimeToUtcMs(dateStr, closeLocal, this.timeZone);
-    const breakStartUtcMs = breakStartLocal ? zonedWallTimeToUtcMs(dateStr, breakStartLocal, this.timeZone) : null;
-    const breakEndUtcMs = breakEndLocal ? zonedWallTimeToUtcMs(dateStr, breakEndLocal, this.timeZone) : null;
+    const openUtcMs = zonedWallTimeToUtcMs(canonical, openLocal, this.timeZone);
+    const closeUtcMs = zonedWallTimeToUtcMs(canonical, closeLocal, this.timeZone);
+    const breakStartUtcMs = breakStartLocal ? zonedWallTimeToUtcMs(canonical, breakStartLocal, this.timeZone) : null;
+    const breakEndUtcMs = breakEndLocal ? zonedWallTimeToUtcMs(canonical, breakEndLocal, this.timeZone) : null;
 
     const grossMin = hhmmToMinutes(closeLocal) - hhmmToMinutes(openLocal);
     const breakMin =
@@ -125,7 +132,7 @@ export class ExchangeCalendar {
 
     return {
       mic: this.mic,
-      date: dateStr,
+      date: canonical,
       timeZone: this.timeZone,
       openLocal,
       closeLocal,
@@ -147,37 +154,43 @@ export class ExchangeCalendar {
     if (endDate < startDate) return [];
     const out: TradingSession[] = [];
     let cur = startDate;
-    while (cur <= endDate) {
+    while (true) {
       const s = this.getSession(cur);
       if (s) out.push(s);
+      if (cur === endDate) break;
       cur = addCalendarDays(cur, 1);
     }
     return out;
   }
 
   nextSession(dateStr: string, inclusive = false): TradingSession {
+    parseIsoDate(dateStr);
     let cur = inclusive ? dateStr : addCalendarDays(dateStr, 1);
     for (let i = 0; i < 30; i++) {
       const s = this.getSession(cur);
       if (s) return s;
       cur = addCalendarDays(cur, 1);
     }
+    /* v8 ignore next */
     throw new Error(`No open trading session found within 30 days of ${dateStr}`);
   }
 
   previousSession(dateStr: string, inclusive = false): TradingSession {
+    parseIsoDate(dateStr);
     let cur = inclusive ? dateStr : addCalendarDays(dateStr, -1);
     for (let i = 0; i < 30; i++) {
       const s = this.getSession(cur);
       if (s) return s;
       cur = addCalendarDays(cur, -1);
     }
+    /* v8 ignore next */
     throw new Error(`No previous trading session found within 30 days of ${dateStr}`);
   }
 
   addTradingDays(dateStr: string, offset: number): string {
-    if (!Number.isInteger(offset)) {
-      throw new RangeError(`offset must be an integer, got ${offset}`);
+    parseIsoDate(dateStr);
+    if (!Number.isInteger(offset) || Math.abs(offset) > MAX_TRADING_DAY_OFFSET) {
+      throw new RangeError(`offset must be an integer within ±${MAX_TRADING_DAY_OFFSET}, got ${offset}`);
     }
     if (offset === 0) {
       return this.isSession(dateStr) ? dateStr : this.nextSession(dateStr, false).date;
@@ -192,11 +205,8 @@ export class ExchangeCalendar {
     return cur;
   }
 
-  /**
-   * Computes exact regular-way settlement date (T+1 / T+2), honoring the May 2024
-   * North American T+2 -> T+1 regime change and non-trading bank/market holidays.
-   */
   settlementDate(tradeDate: string): string {
+    parseIsoDate(tradeDate);
     if (!this.isSession(tradeDate)) {
       throw new Error(`Trade date ${tradeDate} is not an active session on ${this.mic}`);
     }
@@ -204,13 +214,9 @@ export class ExchangeCalendar {
     return this.addTradingDays(tradeDate, cycle);
   }
 
-  /**
-   * Checks whether the regular trading session is actively open at a given UTC epoch timestamp
-   * (returns false during weekends, holidays, pre/post-market, and Asian lunch breaks).
-   */
   isOpenAt(utcMs: number): boolean {
-    if (!Number.isFinite(utcMs)) {
-      throw new RangeError(`utcMs must be a finite timestamp, got ${utcMs}`);
+    if (!Number.isFinite(utcMs) || Math.abs(utcMs) > MAX_VALID_DATE_UTC_MS) {
+      throw new RangeError(`utcMs must be a finite timestamp within ±8.64e15, got ${utcMs}`);
     }
     const local = utcMsToLocalDateAndTime(utcMs, this.timeZone);
     const session = this.getSession(local.date);
@@ -257,17 +263,17 @@ const EXCHANGE_CONFIGS: Record<ExchangeMic, ExchangeConfig> = {
     timeZone: 'America/New_York',
     openLocal: '09:30',
     closeLocal: () => '16:00',
-    settlementCycle: () => 1, // US listed options settle T+1
+    settlementCycle: () => 1,
     buildYear: buildUsEquityYear,
   },
   XCME: {
     mic: 'XCME',
-    name: 'Chicago Mercantile Exchange (RTH Equity)',
+    name: 'Chicago Mercantile Exchange (RTH US Equity Index)',
     timeZone: 'America/Chicago',
     openLocal: '08:30',
     closeLocal: () => '15:00',
     settlementCycle: () => 1,
-    buildYear: buildUsEquityYear,
+    buildYear: buildUsCmeRthYear,
   },
   XTSE: {
     mic: 'XTSE',
@@ -310,7 +316,6 @@ const EXCHANGE_CONFIGS: Record<ExchangeMic, ExchangeConfig> = {
     name: 'Tokyo Stock Exchange',
     timeZone: 'Asia/Tokyo',
     openLocal: '09:00',
-    // TSE extended regular closing time by 30 minutes from 15:00 -> 15:30 on Nov 5, 2024!
     closeLocal: (dt) => (dt >= '2024-11-05' ? '15:30' : '15:00'),
     breakLocal: ['11:30', '12:30'],
     settlementCycle: T2_SETTLEMENT,
@@ -359,7 +364,11 @@ export function listSupportedExchanges(): ExchangeMic[] {
 }
 
 export function getCalendar(codeOrAlias: string): ExchangeCalendar {
-  const mic = ALIAS_TO_MIC[codeOrAlias.trim().toUpperCase()];
+  if (typeof codeOrAlias !== 'string') {
+    throw new Error(`Unsupported exchange '${String(codeOrAlias)}'`);
+  }
+  const key = codeOrAlias.trim().toUpperCase();
+  const mic = Object.prototype.hasOwnProperty.call(ALIAS_TO_MIC, key) ? ALIAS_TO_MIC[key] : undefined;
   if (!mic) {
     throw new Error(
       `Unsupported exchange '${codeOrAlias}'. Supported: ${Object.keys(ALIAS_TO_MIC).join(', ')}`,
